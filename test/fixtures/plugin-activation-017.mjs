@@ -41,7 +41,7 @@ for (const live of [false, true]) {
     const profile = {
       name: 'test', dir, home, cwd: home, installAnchor: anchor,
       startedBundles: loadProfileDirectory('test', dir, anchor).layers.map(layer => layer.packageName),
-      patchPath: join(dir, 'cordis.patch.yml'), overlays: [], telemetryDisabledEnv: undefined,
+      patchPath: join(dir, 'cordis.patch.yml'), overlays: [], overlayPaths: [], telemetryDisabledEnv: undefined,
     };
     ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), owner => {
       ctx = owner;
@@ -58,7 +58,7 @@ for (const live of [false, true]) {
       assert.equal(path, '/api');
       assert.equal(endpoint, 'pluginManager/setBundleEnabled');
       return { ok: true, value: await ctx.pluginManager.setBundleEnabled(payload.args.name, payload.args.enabled) };
-    });
+    }, { separateStatus: live });
     const bridge = client.transport;
     assert.equal(ctx.managedProbe, true);
     assert.equal((await bridge.setBundleEnabled('extra', false)).application, live ? 'applied' : 'restart-required');

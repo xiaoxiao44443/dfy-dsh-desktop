@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 // Use the shipped Client Gateway, generated Remote contract, and Cordis injection
 // checks. Only the network carrier and unrelated UI services are stand-ins.
-export async function createDesktopPluginClient(dshPackagePath, call) {
+export async function createDesktopPluginClient(dshPackagePath, call, { separateStatus = false } = {}) {
   const require = createRequire(realpathSync(dshPackagePath));
   const cordis = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')));
   const { default: remotes } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-plugin-manager/remote')));
@@ -44,12 +44,19 @@ export async function createDesktopPluginClient(dshPackagePath, call) {
     const observable = value => ({ getSnapshot: () => value, subscribe: () => () => {} });
     ctx.provide('slots', { inject() {} });
     ctx.provide('sessions', { list: observable({ byId: {} }) });
-    ctx.provide('uiSession', { sessionStatus: observable(new Map()) });
+    if (separateStatus) new cordis.Service(ctx, 'uiSession');
+    else ctx.provide('uiSession', { sessionStatus: observable(new Map()) });
     ctx.provide('uiConversation', {});
     ctx.provide('uiWorkspace', { openSession() {} });
     ctx.provide('cordisInspect', { register() { return () => {}; } });
     ctx.provide('locale', { resolveText: text => text.en });
     await ctx.plugin(client);
+    if (separateStatus) {
+      if (window[Symbol.for(client.NOTIFICATION_APPROVAL_TRANSPORT_KEY)]) throw new Error('Notifications started before session status was available');
+      ctx.provide('uiSession.sessionStatus', observable(new Map()));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    if (!window[Symbol.for(client.NOTIFICATION_APPROVAL_TRANSPORT_KEY)]) throw new Error('Missing desktop notification transport');
     const key = Symbol.for('dsh.desktop.plugin-manager.transport.v1');
     return { transport: window[key], window, dispose: () => ctx.fiber.dispose() };
   } catch (error) {

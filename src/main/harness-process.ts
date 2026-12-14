@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Readable } from 'node:stream'
 import type { HarnessRuntimeCandidate } from './harness-runtime.js'
@@ -9,6 +9,7 @@ import type { HarnessDesktopBridgeLaunch } from './harness-desktop-bridge.js'
 import { parsePluginInitializationFailures, PluginInitializationError } from './plugin-recovery.js'
 import type { PluginInitializationFailure } from '../shared/contracts.js'
 import { DesktopPluginLinkError, ensureDesktopPluginLinks } from './harness-plugin-links.js'
+import { harnessPortPath, preferredHarnessPort, rememberHarnessPort } from './harness-port.js'
 
 const URL_PATTERN = /dsh web:\s+(http:\/\/127\.0\.0\.1:\d+(?:\/[^\s]*)?)/u
 const START_TIMEOUT_MS = 90_000
@@ -61,13 +62,14 @@ export function buildHarnessArguments(
   desktopBridgePatchPath: string,
   pluginRecoveryPatchPath: string,
   options: HarnessLaunchOptions = {},
+  port = 0,
 ): string[] {
   // DSH rc.8 stops parsing launcher options after the first web-app option.
   // Keep every launcher-owned --patch before --no-open/--port so the overlay
   // is consumed by `dsh web` instead of being forwarded to the web app.
   const args = ['web', '--patch', desktopBridgePatchPath]
   if (options.patchPath !== undefined) args.push('--patch', options.patchPath)
-  args.push('--patch', pluginRecoveryPatchPath, '--no-open', '--port', '0')
+  args.push('--patch', pluginRecoveryPatchPath, '--no-open', '--port', String(port))
   return args
 }
 
@@ -92,6 +94,17 @@ export class HarnessProcess extends EventEmitter {
   async start(candidate: HarnessRuntimeCandidate, options: HarnessLaunchOptions = {}): Promise<RunningHarness> {
     await ensureDesktopPluginLinks(this.desktopBridge)
     await this.stop()
+    const portPath = harnessPortPath(dirname(this.desktopBridge.patchPath), this.desktopBridge.profilePath)
+    const preferred = await preferredHarnessPort(portPath)
+    const running = await this.startOnPort(candidate, options, preferred)
+    // The URL is issued by this launch and may carry a one-time login token.
+    // Persist only the numeric port, after the health and plugin link checks.
+    const port = new URL(running.url).port
+    if (Number(port) !== preferred) await rememberHarnessPort(portPath, port)
+    return running
+  }
+
+  private async startOnPort(candidate: HarnessRuntimeCandidate, options: HarnessLaunchOptions, port: number): Promise<RunningHarness> {
     const toolchain = await this.toolchainManager.prepare(candidate)
     this.stopping = false
     const environment = prependToolchainToPath(process.env, toolchain.binPath)
@@ -99,6 +112,7 @@ export class HarnessProcess extends EventEmitter {
       this.desktopBridge.patchPath,
       this.pluginRecoveryPatchPath,
       options,
+      port,
     )
     const child = spawn(this.electronExecutable, [
       '--expose-internals', HARNESS_BOOTSTRAP, candidate.entryPath, ...harnessArgs,
@@ -133,12 +147,18 @@ export class HarnessProcess extends EventEmitter {
     child.stderr.on('data', captureStartupOutput)
     child.stdout.on('data', (chunk: Buffer) => this.emit('log', 'stdout', chunk.toString('utf8')))
     child.stderr.on('data', (chunk: Buffer) => this.emit('log', 'stderr', chunk.toString('utf8')))
+    // Another process can still claim the port between the probe and DSH's
+    // listen(). Only retry a bind error for this exact loopback listener.
+    let announced = false
+    const portConflict = (): boolean => !announced && port !== 0
+      && new RegExp(`listen (?:EADDRINUSE|EACCES)\\b[^\\r\\n]*127\\.0\\.0\\.1:${port}\\b`, 'u').test(startupOutput)
     child.once('exit', (code, signal) => {
       if (this.child === child) this.child = undefined
-      this.emit('exit', { code, signal, expected: this.stopping })
+      this.emit('exit', { code, signal, expected: this.stopping || portConflict() })
     })
     try {
       const url = await this.waitForUrl(child)
+      announced = true
       await this.waitForHealthy(url, child)
       // A first-time Profile bootstrap may have installed dependencies and
       // pruned our links. Restore them before exposing the ready conversation.
@@ -148,6 +168,10 @@ export class HarnessProcess extends EventEmitter {
       this.activePnpmEntry = toolchain.pnpmEntry
       return { candidate, url, pluginFailures: parsePluginInitializationFailures(startupOutput) }
     } catch (error) {
+      if (!this.stopping && portConflict()) {
+        await this.stop()
+        return await this.startOnPort(candidate, options, 0)
+      }
       if (error instanceof DesktopPluginLinkError) {
         await this.stop()
         throw error

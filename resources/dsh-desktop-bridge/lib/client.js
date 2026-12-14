@@ -877,7 +877,10 @@ window.__ModuleLoader__.load({
 				"desktop-context-menu: inspect provider"
 			);
 
-			installSessionNotifications(ctx);
+			// DSH 0.3 moved the status table into an independently loaded Cordis service.
+			// Keep the other transports active while waiting for it or during HMR.
+			if (Object.hasOwn(ctx.uiSession, "sessionStatus")) installSessionNotifications(ctx);
+			else ctx.inject(["uiSession.sessionStatus"], (child) => installSessionNotifications(child));
 
 			const onDesktopMessage = (event) => {
 				const value = event.data;

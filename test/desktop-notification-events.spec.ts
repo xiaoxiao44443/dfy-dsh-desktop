@@ -118,7 +118,8 @@ function loadOfficialApprovalClient(): { apply(ctx: unknown): void } {
   })
   if (factory === undefined) throw new Error('Official approval bundle did not register')
   return factory((id) => {
-    if (id === 'react' || id === 'react-dom' || id === 'react/jsx-runtime' || id === '@deepseek-ai/dsh-client-ui-primitives') return {}
+    if (id === 'react' || id === 'react-dom' || id === 'react/jsx-runtime'
+      || id === '@deepseek-ai/dsh-client-ui-primitives' || id === '@deepseek-ai/dsh-client-ui-primitives/client') return {}
     throw new Error(`Unexpected approval dependency: ${id}`)
   })
 }

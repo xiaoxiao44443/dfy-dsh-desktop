@@ -456,7 +456,15 @@ describe('desktop browser plugin', () => {
       const imageTool = createBrowserTools('http://127.0.0.1:12345/v1/restart-harness', 'secret', imageContext)[0]
       const output = await imageTool.execute({
         code: 'const tab = await browser.tabs.new(); return await tab.screenshot();',
-      }, { agent: { id: 'session-a', options: { provider: 'test', model: 'vision' } }, signal: new AbortController().signal })
+      }, {
+        agent: {
+          id: 'session-a',
+          options: { provider: 'initial', model: 'text' },
+          model: { current: () => ({ provider: 'test', model: 'vision' }) },
+        },
+        signal: new AbortController().signal,
+      })
+      expect(imageContext.llm.resolveModelInfo).toHaveBeenCalledWith('test', 'vision', expect.any(AbortSignal))
       expect(imageContext.attachments.saveImage).toHaveBeenCalledWith(expect.objectContaining({ data: png, mediaType: 'image/png' }))
       expect(imageTool.output.render({}, output).map((block: { type: string }) => block.type)).toEqual(['text', 'image'])
 
@@ -468,6 +476,7 @@ describe('desktop browser plugin', () => {
       const textOutput = await textTool.execute({
         code: 'const tab = await browser.tabs.new(); return await tab.screenshot();',
       }, { agent: { id: 'session-b', options: { provider: 'test', model: 'text' } }, signal: new AbortController().signal })
+      expect(textContext.llm.resolveModelInfo).toHaveBeenCalledWith('test', 'text', expect.any(AbortSignal))
       expect(textContext.attachments.saveImage).not.toHaveBeenCalled()
       expect(textTool.output.render({}, textOutput).map((block: { type: string }) => block.type)).toEqual(['text'])
     } finally {

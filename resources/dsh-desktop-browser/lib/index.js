@@ -808,8 +808,8 @@ function renderBrowserExecuteResult(value) {
 }
 
 async function promoteNativeScreenshots(ctx, exec, value) {
-  const provider = exec?.agent?.options?.provider
-  const model = exec?.agent?.options?.model
+  // A session can select a different model without changing its initial options.
+  const { provider, model } = exec?.agent?.model?.current?.() ?? exec?.agent?.options ?? {}
   if (typeof provider !== 'string' || typeof model !== 'string') return value
   const info = await ctx.llm.resolveModelInfo(provider, model, exec.signal).catch(() => undefined)
   if (info?.inputModalities?.includes('image') !== true) return value
