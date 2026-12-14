@@ -6,7 +6,6 @@ import type { BrowserDisplayMode, DesktopApplicationMenuAction, DesktopBrowserHi
 import type { ContextMenuEntry, DesktopContextMenuRequest } from '../shared/context-menu.js'
 import { gitRepositoryWebUrl } from '../shared/plugin-source.js'
 import { readHarnessThemeMessage } from '../shared/theme-sync.js'
-import { maskHarnessToken } from '../shared/harness-url.js'
 import { BrowserAddressInput } from './BrowserAddressInput.js'
 import { AgentPointerIcon } from './AgentPointerIcon.js'
 import { ContextMenu } from './ContextMenu.js'
@@ -476,8 +475,8 @@ function DevelopmentPanel({
             </label>
           </div>
           <div className="development-url-row">
-            <div className={`path-value ${harnessUrl ? '' : 'empty'}`} title="复制的地址包含登录凭据，请勿公开分享">
-              {harnessUrl ? maskHarnessToken(harnessUrl) : state.restarting ? '正在重启 Harness…' : '尚未启动'}
+            <div className={`path-value ${harnessUrl ? '' : 'empty'}`} title={harnessUrl}>
+              {harnessUrl ?? (state.restarting ? '正在重启 Harness…' : '尚未启动')}
             </div>
             <button className="compact-button subtle" type="button" disabled={!harnessUrl} onClick={() => void runAction(async () => {
               await desktopApi.copyDevelopmentHarnessUrl()

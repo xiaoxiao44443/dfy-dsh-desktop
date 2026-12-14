@@ -1,4 +1,4 @@
-/** Full login links are only for navigation and the explicit copy action. */
+/** Keep reusable login credentials out of process logs and startup diagnostics. */
 export function maskHarnessToken(text: string): string {
   return text.replace(/([?&]token=)[^\s&#]+/gu, '$1••••••••')
 }
