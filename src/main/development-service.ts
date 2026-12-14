@@ -3,6 +3,7 @@ import { dialog, type BrowserWindow } from 'electron'
 import type { DevelopmentPluginRequest, DevelopmentState } from '../shared/contracts.js'
 import { readDevelopmentSettings, writeDevelopmentSettings, type DevelopmentSettings } from './development-settings.js'
 import type { HarnessCommandResult } from './harness-process.js'
+import { harnessLanAddresses } from './harness-lan.js'
 import { parseCommandArguments } from './command-arguments.js'
 import type { DshCliIntegration } from './dsh-cli-integration.js'
 
@@ -17,6 +18,7 @@ export class DevelopmentService extends EventEmitter {
   private restarting = false
   private commandRunning = false
   private cliChanging = false
+  private lanError: string | undefined
   private dshVersion: string | undefined
   private lastCommand: string | undefined
   private commandOutput: string | undefined
@@ -40,6 +42,8 @@ export class DevelopmentService extends EventEmitter {
       ...(this.dshVersion !== undefined ? { dshVersion: this.dshVersion } : {}),
       pnpmVersion: this.pnpmVersion,
       cli: { ...this.cli.state, changing: this.cliChanging },
+      lanEnabled: this.settings.lanAddress !== undefined,
+      ...(this.lanError ? { lanError: this.lanError } : {}),
       restarting: this.restarting,
       commandRunning: this.commandRunning,
       ...(this.lastCommand !== undefined ? { lastCommand: this.lastCommand } : {}),
@@ -89,23 +93,58 @@ export class DevelopmentService extends EventEmitter {
     })
     const patchPath = result.filePaths[0]
     if (result.canceled || patchPath === undefined) return
-    this.settings = { patchPath }
+    this.settings.patchPath = patchPath
     await writeDevelopmentSettings(this.settingsPath, this.settings)
     this.publish()
   }
 
   async clearPatch(): Promise<void> {
-    this.settings = {}
+    delete this.settings.patchPath
     await writeDevelopmentSettings(this.settingsPath, this.settings)
     this.publish()
   }
 
+  async setLanEnabled(enabled: boolean): Promise<void> {
+    if (this.restarting || enabled === (this.settings.lanAddress !== undefined)) return
+    const next = { ...this.settings }
+    if (enabled) {
+      const address = harnessLanAddresses()[0]
+      if (!address) throw new Error('未找到可用的局域网地址，请连接 Wi-Fi 或以太网后重试。')
+      next.lanAddress = address
+    } else {
+      delete next.lanAddress
+    }
+    await this.restartWithSettings(next)
+  }
+
   async restartHarness(): Promise<void> {
+    await this.restartWithSettings(this.settings)
+  }
+
+  private async restartWithSettings(next: DevelopmentSettings): Promise<void> {
     if (this.restarting) return
     this.restarting = true
+    this.lanError = undefined
     this.publish()
     try {
-      await this.actions.restartHarness(this.settings)
+      if (next !== this.settings) {
+        await writeDevelopmentSettings(this.settingsPath, next)
+        this.settings = next
+        this.publish()
+      }
+      try {
+        await this.actions.restartHarness(this.currentSettings)
+      } catch (error) {
+        if (!this.settings.lanAddress) throw error
+        // A failed interface bind must not prevent normal desktop startup.
+        delete this.settings.lanAddress
+        this.lanError = '局域网访问启动失败，已切回仅本机访问。'
+        try {
+          await this.actions.restartHarness(this.currentSettings)
+        } finally {
+          await writeDevelopmentSettings(this.settingsPath, this.settings)
+        }
+      }
     } finally {
       this.restarting = false
       this.publish()

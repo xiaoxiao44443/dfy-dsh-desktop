@@ -8,20 +8,22 @@ import { HarnessToolchainManager, prependToolchainToPath } from './harness-toolc
 import type { HarnessDesktopBridgeLaunch } from './harness-desktop-bridge.js'
 import { parsePluginInitializationFailures, PluginInitializationError } from './plugin-recovery.js'
 import type { PluginInitializationFailure } from '../shared/contracts.js'
+import { maskHarnessToken } from '../shared/harness-url.js'
 import { DesktopPluginLinkError, ensureDesktopPluginLinks } from './harness-plugin-links.js'
 import { harnessPortPath, preferredHarnessPort, rememberHarnessPort } from './harness-port.js'
+import { harnessLanAddresses, listenHarnessLoopback } from './harness-lan.js'
 
-const URL_PATTERN = /dsh web:\s+(http:\/\/127\.0\.0\.1:\d+(?:\/[^\s]*)?)/u
+const URL_PATTERN = /dsh web:\s+(http:\/\/[\d.]+:\d+(?:\/[^\s]*)?)/u
 const START_TIMEOUT_MS = 90_000
 const STARTUP_OUTPUT_DETAIL_LIMIT = 2_000
 const HARNESS_BOOTSTRAP = fileURLToPath(new URL('../harness-bootstrap.cjs', import.meta.url))
 
-export function parseHarnessPublishedUrl(output: string): string | undefined {
+export function parseHarnessPublishedUrl(output: string, host = '127.0.0.1'): string | undefined {
   const url = URL_PATTERN.exec(output)?.[1]
   if (url === undefined) return undefined
   try {
     const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.port.length === 0) return undefined
+    if (parsed.protocol !== 'http:' || parsed.hostname !== host || parsed.port.length === 0) return undefined
     return url
   } catch {
     return undefined
@@ -34,7 +36,7 @@ export function isHarnessHealthStatus(status: number): boolean {
 
 export function withHarnessStartupOutput(error: unknown, startupOutput: string): Error {
   const message = error instanceof Error ? error.message : String(error)
-  const detail = startupOutput
+  const detail = maskHarnessToken(startupOutput)
     .replaceAll(/\u001b\[[0-9;]*m/gu, '')
     .trim()
     .slice(-STARTUP_OUTPUT_DETAIL_LIMIT)
@@ -50,6 +52,7 @@ export interface RunningHarness {
 
 export interface HarnessLaunchOptions {
   patchPath?: string
+  lanAddress?: string
 }
 
 export interface HarnessCommandResult {
@@ -69,7 +72,9 @@ export function buildHarnessArguments(
   // is consumed by `dsh web` instead of being forwarded to the web app.
   const args = ['web', '--patch', desktopBridgePatchPath]
   if (options.patchPath !== undefined) args.push('--patch', options.patchPath)
-  args.push('--patch', pluginRecoveryPatchPath, '--no-open', '--port', String(port))
+  args.push('--patch', pluginRecoveryPatchPath, '--no-open')
+  if (options.lanAddress) args.push('--host', options.lanAddress)
+  args.push('--port', String(port))
   return args
 }
 
@@ -77,6 +82,7 @@ type HarnessChild = ChildProcessByStdio<null, Readable, Readable>
 
 export class HarnessProcess extends EventEmitter {
   private child: HarnessChild | undefined
+  private closeLoopback: (() => void) | undefined
   private stopping = false
   private activeCandidate: HarnessRuntimeCandidate | undefined
   private activeEnvironment: NodeJS.ProcessEnv | undefined
@@ -91,13 +97,20 @@ export class HarnessProcess extends EventEmitter {
     private readonly pluginRecoveryPatchPath: string,
   ) { super() }
 
+  get servingLan(): boolean {
+    return this.closeLoopback !== undefined
+  }
+
   async start(candidate: HarnessRuntimeCandidate, options: HarnessLaunchOptions = {}): Promise<RunningHarness> {
+    if (options.lanAddress !== undefined && !harnessLanAddresses().includes(options.lanAddress)) {
+      throw new Error('所选局域网地址已不可用，请连接 Wi-Fi 或以太网后重试。')
+    }
     await ensureDesktopPluginLinks(this.desktopBridge)
     await this.stop()
     const portPath = harnessPortPath(dirname(this.desktopBridge.patchPath), this.desktopBridge.profilePath)
     const preferred = await preferredHarnessPort(portPath)
     const running = await this.startOnPort(candidate, options, preferred)
-    // The URL is issued by this launch and may carry a one-time login token.
+    // The URL is issued by this launch and may carry a login token.
     // Persist only the numeric port, after the health and plugin link checks.
     const port = new URL(running.url).port
     if (Number(port) !== preferred) await rememberHarnessPort(portPath, port)
@@ -145,20 +158,36 @@ export class HarnessProcess extends EventEmitter {
     }
     child.stdout.on('data', captureStartupOutput)
     child.stderr.on('data', captureStartupOutput)
-    child.stdout.on('data', (chunk: Buffer) => this.emit('log', 'stdout', chunk.toString('utf8')))
-    child.stderr.on('data', (chunk: Buffer) => this.emit('log', 'stderr', chunk.toString('utf8')))
+    child.stdout.on('data', (chunk: Buffer) => this.emit('log', 'stdout', maskHarnessToken(chunk.toString('utf8'))))
+    child.stderr.on('data', (chunk: Buffer) => this.emit('log', 'stderr', maskHarnessToken(chunk.toString('utf8'))))
     // Another process can still claim the port between the probe and DSH's
-    // listen(). Only retry a bind error for this exact loopback listener.
+    // listen(). Only retry a bind error for the selected interface and port.
     let announced = false
+    const host = options.lanAddress ?? '127.0.0.1'
     const portConflict = (): boolean => !announced && port !== 0
-      && new RegExp(`listen (?:EADDRINUSE|EACCES)\\b[^\\r\\n]*127\\.0\\.0\\.1:${port}\\b`, 'u').test(startupOutput)
+      && startupOutput.split(/\r?\n/u).some(line => /listen (?:EADDRINUSE|EACCES)\b/u.test(line)
+        && line.match(/\b(?:\d+\.){3}\d+:\d+\b/u)?.[0] === `${host}:${port}`)
     child.once('exit', (code, signal) => {
-      if (this.child === child) this.child = undefined
+      if (this.child === child) {
+        this.child = undefined
+        this.closeLoopback?.()
+        this.closeLoopback = undefined
+      }
       this.emit('exit', { code, signal, expected: this.stopping || portConflict() })
     })
     try {
-      const url = await this.waitForUrl(child)
+      const published = new URL(await this.waitForUrl(child, host))
       announced = true
+      if (options.lanAddress) {
+        const close = await listenHarnessLoopback(host, Number(published.port))
+        if (this.child !== child) {
+          close()
+          throw new Error('Harness 已停止。')
+        }
+        this.closeLoopback = close
+        published.hostname = '127.0.0.1'
+      }
+      const url = published.href
       await this.waitForHealthy(url, child)
       // A first-time Profile bootstrap may have installed dependencies and
       // pruned our links. Restore them before exposing the ready conversation.
@@ -172,10 +201,8 @@ export class HarnessProcess extends EventEmitter {
         await this.stop()
         return await this.startOnPort(candidate, options, 0)
       }
-      if (error instanceof DesktopPluginLinkError) {
-        await this.stop()
-        throw error
-      }
+      if (this.child === child && (options.lanAddress || error instanceof DesktopPluginLinkError)) await this.stop()
+      if (error instanceof DesktopPluginLinkError) throw error
       const failures = parsePluginInitializationFailures(startupOutput)
       if (failures.length > 0) throw new PluginInitializationError(failures)
       throw withHarnessStartupOutput(error, startupOutput)
@@ -217,6 +244,8 @@ export class HarnessProcess extends EventEmitter {
   }
 
   async stop(): Promise<void> {
+    this.closeLoopback?.()
+    this.closeLoopback = undefined
     const child = this.child
     this.stopping = true
     this.child = undefined
@@ -295,13 +324,13 @@ export class HarnessProcess extends EventEmitter {
     })
   }
 
-  private waitForUrl(child: HarnessChild): Promise<string> {
+  private waitForUrl(child: HarnessChild, host: string): Promise<string> {
     return new Promise((resolve, reject) => {
       let output = ''
       const timeout = setTimeout(() => finish(new Error('Harness did not publish its local URL in time')), START_TIMEOUT_MS)
       const onData = (chunk: Buffer): void => {
         output = `${output}${chunk.toString('utf8')}`.slice(-32_000)
-        const url = parseHarnessPublishedUrl(output)
+        const url = parseHarnessPublishedUrl(output, host)
         if (url !== undefined) finish(undefined, url)
       }
       const onExit = (code: number | null, signal: NodeJS.Signals | null): void => finish(new Error(`Harness exited before startup (${String(code ?? signal)})`))

@@ -861,6 +861,23 @@ window.__ModuleLoader__.load({
 		exports.DesktopContextMenuService = DesktopContextMenuService;
 		exports.createDesktopContextMenuInspectProvider = createDesktopContextMenuInspectProvider;
 		exports.apply = function apply(ctx) {
+			// The bridge also loads in regular browsers. Only identify our embedded
+			// frame, and wait for Device Hub to have an active presence on each login.
+			if (window.parent !== window && window.name === "harness-frame") {
+				ctx.inject(["deviceRecognition", "deviceInfo", "remote.deviceHub"], async (child) => {
+					const { browserName, platform } = child.deviceInfo.getClientInfo();
+					const { signal } = child.deviceRecognition;
+					if (browserName !== "Electron" || !platform || signal.aborted) return;
+					try {
+						const result = await child.remote.deviceHub.reportBrowserDetails({
+							platform, model: `DFY DSH Desktop（${platform}）`
+						}, signal);
+						if (!result.ok) throw result.error;
+					} catch (error) {
+						if (!signal.aborted) child.logger.warn("Desktop device name could not be reported", error);
+					}
+				});
+			}
 			ctx.inject(["theme", "configForms"], (child) => {
 				child.effect(() => installThemeWriteGuard(child.theme, child.configForms.get("ui-theme"),
 					() => child.configForms.describe().load()), "desktop: ordered theme adoption");

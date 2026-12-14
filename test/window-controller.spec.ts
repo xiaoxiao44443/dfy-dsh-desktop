@@ -1117,6 +1117,19 @@ describe('WindowController Harness reload', () => {
     )
   })
 
+  it('only lets the desktop main frame change LAN access with a boolean', async () => {
+    const runtime = Object.assign(new EventEmitter(), { harnessHome: '/path/that/does/not/exist', updateState: { status: 'idle' } })
+    const development = Object.assign(new EventEmitter(), { state: {}, setLanEnabled: vi.fn() })
+    await new WindowController(runtime as never, development as never).create()
+    const sender = electronMocks.window!.webContents
+    const handler = electronMocks.ipcHandlers.get('desktop:development-lan-enabled')!
+    await handler({ sender, senderFrame: {} }, true)
+    await handler({ sender, senderFrame: sender.mainFrame }, 'true')
+    expect(development.setLanEnabled).not.toHaveBeenCalled()
+    await handler({ sender, senderFrame: sender.mainFrame }, true)
+    expect(development.setLanEnabled).toHaveBeenCalledWith(true)
+  })
+
   it('accepts main-process frame navigation and remounts a reused URL', async () => {
     const runtime = Object.assign(new EventEmitter(), {
       harnessHome: '/path/that/does/not/exist',

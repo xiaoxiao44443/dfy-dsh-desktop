@@ -163,6 +163,8 @@ if (!app.requestSingleInstanceLock()) {
       if (runtime === undefined || windows === undefined || harness === undefined) {
         throw new Error('桌面运行时尚未准备完成。')
       }
+      // Close an active LAN listener even if the next runtime fails preflight.
+      if (harness.servingLan) await harness.stop()
       let started = false
       const failures: string[] = []
       let pluginFailure: PluginInitializationError | undefined
@@ -177,12 +179,17 @@ if (!app.requestSingleInstanceLock()) {
           await development?.refreshCli()
           await windows.showHarness(running.url, candidate.version)
           await windows.reportPluginFailures(running.pluginFailures)
-          debugLog(`[desktop] Harness ${candidate.version} ready at ${running.url}`)
+          debugLog(`[desktop] Harness ${candidate.version} ready at ${new URL(running.url).origin}`)
           started = true
           break
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           failures.push(`${candidate.version} (${candidate.source}): ${message}`)
+          if (settings.lanAddress) {
+            await harness.stop()
+            // Retry locally before treating this as a broken Harness version.
+            throw error
+          }
           if (error instanceof DesktopPluginLinkError) break
           if (error instanceof SessionFormatCompatibilityError) break
           if (error instanceof PluginInitializationError) {
@@ -373,7 +380,7 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     try {
-      await launchHarness(development.currentSettings)
+      await development.restartHarness()
       runtime.scheduleAutomaticChecks(2_000)
     } catch {
       // launchHarness already surfaced a recoverable error in the shell. The

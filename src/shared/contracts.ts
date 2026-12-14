@@ -45,6 +45,8 @@ export interface DevelopmentState {
   dshVersion?: string
   pnpmVersion: string
   cli: DevelopmentCliState
+  lanEnabled: boolean
+  lanError?: string
   restarting: boolean
   commandRunning: boolean
   lastCommand?: string
@@ -342,6 +344,7 @@ export interface DesktopBridge {
   copyDevelopmentHarnessUrl(): Promise<void>
   openDevelopmentHarnessUrl(): Promise<void>
   setDevelopmentCliEnabled(enabled: boolean): Promise<void>
+  setDevelopmentLanEnabled(enabled: boolean): Promise<void>
   recoverFailedPlugins(entryIds: string[]): Promise<void>
   restoreRecoveredPlugin(entryId: string): Promise<void>
   runDevelopmentPlugin(request: DevelopmentPluginRequest): Promise<void>

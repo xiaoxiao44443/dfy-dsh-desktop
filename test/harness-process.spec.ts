@@ -22,6 +22,12 @@ describe('Harness launch arguments', () => {
 })
 
 describe('Harness startup diagnostics', () => {
+  it('omits the reusable login credential from a failed startup report', () => {
+    const error = withHarnessStartupOutput('startup failed', 'dsh web: http://192.168.1.2:3123/?token=secret-token\n')
+    expect(error.message).not.toContain('secret-token')
+    expect(error.message).toContain('http://192.168.1.2:3123/')
+  })
+
   it('preserves alpha authentication parameters from the published URL', () => {
     expect(parseHarnessPublishedUrl(
       'dsh web: http://127.0.0.1:62751/?token=secret-token\n',

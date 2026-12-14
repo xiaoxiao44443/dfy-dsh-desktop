@@ -6,6 +6,7 @@ import type { BrowserDisplayMode, DesktopApplicationMenuAction, DesktopBrowserHi
 import type { ContextMenuEntry, DesktopContextMenuRequest } from '../shared/context-menu.js'
 import { gitRepositoryWebUrl } from '../shared/plugin-source.js'
 import { readHarnessThemeMessage } from '../shared/theme-sync.js'
+import { maskHarnessToken } from '../shared/harness-url.js'
 import { BrowserAddressInput } from './BrowserAddressInput.js'
 import { AgentPointerIcon } from './AgentPointerIcon.js'
 import { ContextMenu } from './ContextMenu.js'
@@ -451,9 +452,33 @@ function DevelopmentPanel({
         {actionError ? <p className="cli-status-message">{actionError}</p> : null}
 
         <section className="development-section">
-          <div className="section-heading"><div><h3>Harness 地址</h3><p>在系统浏览器中打开后，可使用开发者工具测试插件的移动端排版。</p></div></div>
+          <div className="section-heading">
+            <div>
+              <h3>Harness 地址</h3>
+              <p id="harness-lan-hint">{state.lanEnabled
+                ? '其他设备可将 127.0.0.1 换成电脑的局域网 IP。链接可直接登录，仅限可信网络。'
+                : '在系统浏览器中打开后，可使用开发者工具测试插件的移动端排版。'}</p>
+            </div>
+            <label className="cli-toggle" title="切换会重启 Harness。链接包含登录凭据，仅在可信网络中启用。">
+              <strong>允许局域网访问</strong>
+              <button
+                className="cli-toggle-control"
+                type="button"
+                role="switch"
+                aria-label="允许局域网访问"
+                aria-describedby="harness-lan-hint"
+                aria-checked={state.lanEnabled}
+                disabled={state.restarting || state.commandRunning || (!harnessReady && !state.lanEnabled)}
+                onClick={() => void runAction(() => desktopApi.setDevelopmentLanEnabled(!state.lanEnabled))}
+              >
+                <span className="cli-toggle-track" aria-hidden="true" />
+              </button>
+            </label>
+          </div>
           <div className="development-url-row">
-            <div className={`path-value ${harnessUrl ? '' : 'empty'}`} title={harnessUrl}>{harnessUrl ?? '尚未启动'}</div>
+            <div className={`path-value ${harnessUrl ? '' : 'empty'}`} title="复制的地址包含登录凭据，请勿公开分享">
+              {harnessUrl ? maskHarnessToken(harnessUrl) : state.restarting ? '正在重启 Harness…' : '尚未启动'}
+            </div>
             <button className="compact-button subtle" type="button" disabled={!harnessUrl} onClick={() => void runAction(async () => {
               await desktopApi.copyDevelopmentHarnessUrl()
               setHarnessUrlCopied(true)
@@ -461,6 +486,7 @@ function DevelopmentPanel({
             <button className="compact-button" type="button" disabled={!harnessUrl} onClick={() => void runAction(() => desktopApi.openDevelopmentHarnessUrl())}>在浏览器中打开</button>
           </div>
         </section>
+        {state.lanError ? <p className="cli-status-message" role="alert">{state.lanError}</p> : null}
 
         <section className="development-section">
           <div className="section-heading"><div><h3>Patch 配置</h3><p>等价于 <code>dsh web --patch &lt;配置文件&gt;</code>，重启 Harness 后生效。</p></div></div>

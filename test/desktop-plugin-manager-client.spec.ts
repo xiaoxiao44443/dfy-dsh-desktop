@@ -4,6 +4,29 @@ import { createDesktopPluginClient } from './fixtures/desktop-plugin-client.mjs'
 
 const dshPackagePath = createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json')
 
+describe('desktop Device Hub identity', () => {
+  it.each(['Windows', 'macOS', 'Linux'])('reports the embedded %s client by product name', async platform => {
+    const call = vi.fn(async () => ({ ok: true }))
+    const client = await createDesktopPluginClient(dshPackagePath, call, {
+      embedded: true, device: { browserName: 'Electron', platform },
+    })
+    try {
+      expect(call).toHaveBeenCalledWith('/api', 'deviceHub/reportBrowserDetails',
+        { args: { details: { platform, model: `DFY DSH Desktop（${platform}）` } } }, expect.any(AbortSignal))
+    } finally { await client.dispose() }
+  })
+
+  it.each([[false, 'Electron'], [true, 'Chrome'], [false, 'Safari']] as const)(
+    'leaves other clients alone (embedded=%s, %s)', async (embedded, browserName) => {
+      const call = vi.fn()
+      const client = await createDesktopPluginClient(dshPackagePath, call, {
+        embedded, device: { browserName, platform: 'Windows' },
+      })
+      try { expect(call).not.toHaveBeenCalled() } finally { await client.dispose() }
+    },
+  )
+})
+
 describe('desktop plugin switches through the real DSH Client Gateway', () => {
   it('enables and disables bundles from the bridge plugin context and unwraps Remote answers', async () => {
     const packageName = '@dfy-plugins/dsh-bundle'

@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HarnessProcess } from '../src/main/harness-process.js'
+import * as lan from '../src/main/harness-lan.js'
 import { harnessPortPath, preferredHarnessPort, rememberHarnessPort } from '../src/main/harness-port.js'
 import { DesktopPluginLinkError } from '../src/main/harness-plugin-links.js'
 
@@ -79,6 +80,28 @@ async function bindPort() {
 }
 
 describe('Harness web storage across launches', () => {
+  it('keeps the same desktop URL and credentials while the selected LAN listener is active', async () => {
+    const f = await fixture()
+    const address = '192.168.1.21'
+    const close = vi.fn()
+    vi.spyOn(lan, 'harnessLanAddresses').mockReturnValue([address])
+    const listen = vi.spyOn(lan, 'listenHarnessLoopback').mockResolvedValue(close)
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      const child = new FakeChild()
+      queueMicrotask(() => child.stdout.write(`dsh web: http://${address}:32100/?token=fixture\n`))
+      return child as never
+    })
+    const running = await f.harness.start(f.candidate, { lanAddress: address })
+    expect(listen).toHaveBeenCalledWith(address, 32100)
+    expect(running.url).toBe('http://127.0.0.1:32100/?token=fixture')
+    expect(fetch).toHaveBeenCalledWith(running.url, expect.anything())
+    expect(f.harness.servingLan).toBe(true)
+    await f.harness.start(f.candidate)
+    expect(f.harness.servingLan).toBe(false)
+    expect(close).toHaveBeenCalledOnce()
+    expect(vi.mocked(spawn).mock.calls[1]?.[1]).not.toContain('--host')
+  })
+
   it('retains only a healthy listener port, with a fresh URL and token on restart', async () => {
     const f = await fixture()
     const listener = await bindPort()

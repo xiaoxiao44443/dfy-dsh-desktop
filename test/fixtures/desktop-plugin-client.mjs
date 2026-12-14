@@ -5,16 +5,18 @@ import { runInNewContext } from 'node:vm';
 
 // Use the shipped Client Gateway, generated Remote contract, and Cordis injection
 // checks. Only the network carrier and unrelated UI services are stand-ins.
-export async function createDesktopPluginClient(dshPackagePath, call, { separateStatus = false } = {}) {
+export async function createDesktopPluginClient(dshPackagePath, call, { separateStatus = false, device, embedded = false } = {}) {
   const require = createRequire(realpathSync(dshPackagePath));
   const cordis = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')));
   const { default: remotes } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-plugin-manager/remote')));
   let factory;
   const window = {
+    name: embedded ? 'harness-frame' : '',
     __ModuleLoader__: { load(entry) { factory = entry.factory; } },
     addEventListener() {},
     removeEventListener() {},
   };
+  window.parent = embedded ? {} : window;
   const loadClient = (file) => {
     factory = undefined;
     runInNewContext(readFileSync(file, 'utf8'), { window, AbortController, AbortSignal, crypto: globalThis.crypto });
@@ -51,6 +53,13 @@ export async function createDesktopPluginClient(dshPackagePath, call, { separate
     ctx.provide('cordisInspect', { register() { return () => {}; } });
     ctx.provide('locale', { resolveText: text => text.en });
     await ctx.plugin(client);
+    if (device) {
+      const { default: deviceHub } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-device-hub/remote')));
+      await ctx.remote.$mount(deviceHub);
+      ctx.provide('deviceInfo', { getClientInfo: () => device });
+      ctx.provide('deviceRecognition', { source: 'browser-profile', signal: new AbortController().signal });
+      await new Promise(resolve => setImmediate(resolve));
+    }
     if (separateStatus) {
       if (window[Symbol.for(client.NOTIFICATION_APPROVAL_TRANSPORT_KEY)]) throw new Error('Notifications started before session status was available');
       ctx.provide('uiSession.sessionStatus', observable(new Map()));

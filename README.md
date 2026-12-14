@@ -7,7 +7,7 @@ DeepSeek Harness 的轻量 Electron 桌面壳。Harness 仍是完整、未修改
 - Electron 主进程只负责窗口、更新和 Harness 子进程，不承载 Agent 业务。
 - Harness 使用 Electron 内置 Node 24 以独立进程运行。首次启动由系统分配本机端口，以后优先复用同一 Web Profile 上次成功监听的端口，让 DSH 自行恢复上次选中的会话。
 - 发布包把 Harness 与 pnpm 更新器作为独立运行时分发，不依赖 `app.asar` 的依赖裁剪结果。桌面壳会先显示启动窗口，再准备运行时；macOS 直接从 App Resources 使用运行时，避免首次启动解压数万个文件；Windows 在窗口内提示并完成首次原子解包，后续直接复用。
-- 页面仅绑定 `127.0.0.1`，并嵌入沙箱化 iframe。主壳与 Harness DOM 隔离，Harness 不获得 Electron IPC。端口被占用时自动申请新端口，该次启动由 DSH 选择默认会话。
+- 默认仅允许本机访问。桌面端始终通过 `127.0.0.1` 在沙箱化 iframe 中加载 Harness。主壳与 Harness DOM 隔离，Harness 不获得 Electron IPC。端口被占用时自动申请新端口，该次启动由 DSH 选择默认会话。
 - 桌面壳 renderer 使用 React 19 + TypeScript + Vite，开发模式支持 HMR；Harness 页面和进程生命周期仍由 Electron 主进程独立托管。
 - 桌面端不覆盖 `DSH_HOME`：Harness 遵循官方解析顺序（显式配置、`$DSH_HOME`、`~/.dsh`）。因此外部 dsh 与桌面端自然共享配置、会话、Profile、凭据和扩展；项目工作区仍由 Harness 自己管理。
 - 桌面壳自己的 Chromium 状态、运行时、更新缓存和开发设置统一位于 `~/.saltfish/dfy-dsh-desktop`，Windows、macOS 与 Linux 使用同一目录约定。首次启动会自动迁移旧版 `~/.saltfish/deepseek-harness-desktop`。
@@ -102,6 +102,7 @@ DFY 插件名单从插件仓库主分支的 [catalog.json](https://github.com/xi
 
 - **Patch 配置**：选择 `yml`、`yaml` 或 `json`，重启后等价于额外添加一个 `dsh web --patch <配置文件>`。路径会保存，下次启动继续使用；未选择文件时按钮只执行普通 Harness 重启。
 - **终端 dsh**：可将桌面端随附的 dsh 暴露为系统命令；关闭后移除桌面端创建的入口，不影响 Harness 内部运行。
+- 在 **Harness 地址** 旁打开 **允许局域网访问** 后，其他设备可将复制链接中的 `127.0.0.1` 换成电脑的局域网 IPv4 地址。切换会重启 Harness，请等当前任务完成再操作。桌面端记住启用时的地址，若该地址不可用则回到仅本机访问。链接含登录凭据，HTTP 明文传输，请只在可信网络中使用。
 - **创造模式**：继续使用 Harness 内置预设，桌面端不复制或修改 Harness 界面。
 
 同样的命令也可以直接在 Harness 内部终端执行，例如：

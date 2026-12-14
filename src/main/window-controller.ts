@@ -514,6 +514,10 @@ export class WindowController {
       if (event.sender !== this.window?.webContents || typeof enabled !== 'boolean') return
       return this.development.setCliEnabled(enabled)
     })
+    ipcMain.handle('desktop:development-lan-enabled', (event, enabled: boolean) => {
+      if (event.sender !== this.window?.webContents || event.senderFrame !== event.sender.mainFrame || typeof enabled !== 'boolean') return
+      return this.development.setLanEnabled(enabled)
+    })
     ipcMain.handle('desktop:plugin-recovery-disable', async (_event, entryIds: unknown) => await this.recoverFailedPlugins(entryIds))
     ipcMain.handle('desktop:plugin-recovery-restore', async (_event, entryId: string) => await this.restoreRecoveredPlugin(entryId))
     ipcMain.handle('desktop:development-run-plugin', (_event, request: DevelopmentPluginRequest) => this.development.runPlugin(request))
