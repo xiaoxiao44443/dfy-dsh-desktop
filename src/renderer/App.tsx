@@ -1317,22 +1317,23 @@ export function App(): ReactNode {
 
   const startBrowserResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const content = contentRef.current
-    if (content === null || browserExpanded || browserDisplayMode === 'floating') return
+    if (event.button !== 0 || content === null || browserExpanded || browserDisplayMode === 'floating') return
     event.preventDefault()
     const handle = event.currentTarget
     const pointerId = event.pointerId
     handle.setPointerCapture(pointerId)
+    const startX = event.clientX
     let frame = 0
-    let pendingWidth = browserNormalWidth.current
+    let pendingWidth = browserWidth
     const commit = (): void => {
       frame = 0
       browserNormalWidth.current = pendingWidth
       setBrowserWidth(pendingWidth)
     }
     const move = (pointer: PointerEvent): void => {
-      const rect = content.getBoundingClientRect()
       const reserved = browserDisplayMode === 'split' ? 360 : 48
-      pendingWidth = Math.min(Math.max(360, rect.width - reserved), Math.max(360, rect.right - pointer.clientX))
+      const width = browserWidth + (startX - pointer.clientX)
+      pendingWidth = Math.min(Math.max(360, content.clientWidth - reserved), Math.max(360, width))
       if (frame === 0) frame = requestAnimationFrame(commit)
     }
     const finish = (): void => {
@@ -1349,7 +1350,7 @@ export function App(): ReactNode {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', finish)
     window.addEventListener('pointercancel', finish)
-  }, [browserDisplayMode, browserExpanded])
+  }, [browserDisplayMode, browserExpanded, browserWidth])
 
   const toggleBrowserExpanded = useCallback(() => {
     const content = contentRef.current

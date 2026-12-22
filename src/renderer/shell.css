@@ -212,6 +212,7 @@ body.maximized .maximize-icon { display: none; }
 body.maximized .restore-icon { display: block; }
 
 .browser-pane {
+  --browser-resizer-width: 6px;
   position: relative;
   z-index: 6;
   display: flex;
@@ -220,7 +221,6 @@ body.maximized .restore-icon { display: block; }
   flex: 0 0 auto;
   flex-direction: column;
   overflow: visible;
-  padding-left: 0;
   color: var(--chrome-text);
   background: var(--surface);
   box-shadow: -10px 0 30px rgba(0, 0, 0, 0.08);
@@ -241,13 +241,13 @@ body.maximized .restore-icon { display: block; }
 }
 
 .browser-pane.expanded {
+  --browser-resizer-width: 0px;
   position: absolute;
   z-index: 13;
   inset: 0;
   min-width: 0;
   max-width: none;
   height: auto;
-  padding-left: 0;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -258,8 +258,8 @@ body.maximized .restore-icon { display: block; }
   z-index: 8;
   top: 0;
   bottom: 0;
-  left: -6px;
-  width: 6px;
+  left: 0;
+  width: var(--browser-resizer-width);
   cursor: ew-resize;
   touch-action: none;
 }
@@ -268,7 +268,7 @@ body.maximized .restore-icon { display: block; }
   position: absolute;
   top: 0;
   bottom: 0;
-  right: 0;
+  left: 0;
   width: 1px;
   background: color-mix(in srgb, var(--chrome-border) 78%, transparent);
   content: "";
@@ -710,7 +710,8 @@ body.maximized .restore-icon { display: block; }
 
 
 .browser-device-frame > .browser-view-host { position: absolute; inset: var(--device-frame-gutter); overflow: hidden; }
-.browser-surface > .browser-view-host { position: absolute; inset: 0 0 0 1px; overflow: hidden; }
+/* Keep the full drag target between the Harness scrollbar and the native WebContentsView. */
+.browser-surface > .browser-view-host { position: absolute; inset: 0 0 0 var(--browser-resizer-width); overflow: hidden; }
 .browser-shell-snapshot {
   position: absolute;
   display: block;
