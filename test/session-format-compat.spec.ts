@@ -20,6 +20,19 @@ async function fixture(format: number) {
 }
 
 describe('session format downgrade protection', () => {
+  it('checks migrated workspaces before relying on the shared V4 log format', async () => {
+    const { root, session, entry } = await fixture(4)
+    await mkdir(join(root, 'storages'))
+    const path = join(root, 'storages', 'workspace.json')
+    await writeFile(path, JSON.stringify({ unit: { name: 'workspace', version: 2 } }))
+    await expect(assertSessionFormatCompatible(root, entry, '0.3.0-rc.2')).resolves.toBeUndefined()
+    await writeFile(path, JSON.stringify({ unit: { name: 'workspace', version: 3 } }))
+    await expect(assertSessionFormatCompatible(root, entry, '0.3.0-rc.2')).rejects.toThrow('工作区已升级到 V3')
+    await writeFile(join(session, 'session.v4.jsonl.zstd'), '')
+    await expect(assertSessionFormatCompatible(root, entry, '0.3.0-rc.2')).rejects.toThrow('工作区已升级到 V3')
+    await expect(assertSessionFormatCompatible(root, entry, '0.4.0-rc.2')).resolves.toBeUndefined()
+  })
+
   it('allows empty profiles and legacy logs', async () => {
     const { root, session, entry } = await fixture(0)
     await expect(storedSessionFormat(join(root, 'absent'))).resolves.toBe(0)

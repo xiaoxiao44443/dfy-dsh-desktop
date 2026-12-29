@@ -191,7 +191,9 @@ if (!app.requestSingleInstanceLock()) {
             throw error
           }
           if (error instanceof DesktopPluginLinkError) break
-          if (error instanceof SessionFormatCompatibilityError) break
+          // An older managed candidate may be incompatible with the user's
+          // data. Check the next candidate independently, including the bundle.
+          if (error instanceof SessionFormatCompatibilityError) continue
           if (error instanceof PluginInitializationError) {
             pluginFailure = error
             break

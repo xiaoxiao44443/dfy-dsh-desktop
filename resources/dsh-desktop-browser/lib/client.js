@@ -282,9 +282,26 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // DSH 0.4 accepts absolute locations only. Match the native Open in App
+    // menu's listedWorkingDirectory/resolveWorkspacePath for the captured row.
+    function localFileLocation(sessions, sessionId, path) {
+      const absolute = /^(?:\/|[a-z]:[/\\]|\\\\)/iu;
+      if (absolute.test(path)) return { path };
+      const { byId } = sessions.list.getSnapshot();
+      const row = Object.hasOwn(byId, sessionId) ? byId[sessionId] : undefined;
+      const projected = row?.projectionValues?.workingDirectory;
+      const cwd = typeof projected === "string" ? projected : row?.cwd;
+      if (!cwd || !absolute.test(cwd)) return;
+      const separator = !cwd.startsWith("/") && cwd.includes("\\") ? "\\" : "/";
+      return { path: cwd.replace(/[/\\]+$/u, "") + separator + path.replace(/^(?:\.?[/\\])+/u, "") };
+    }
+
     // Add only our browser destination. Upstream owns the captured target,
     // keyboard trigger, clipboard, download and native application actions.
     function installBrowserContextMenus(ctx) {
+      // DSH 0.3 resolves path strings on the host. The environment-aware
+      // workspace API in 0.4 uses absolute WorkspaceLocation objects instead.
+      const useLocations = ctx.workspaces.environments !== undefined;
       const open = (url) => request(OPEN_PATH, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url })
       });
@@ -303,11 +320,20 @@ window.__ModuleLoader__.load({
         }
       }), ctx.contextMenus.register({
         id: "dfy-desktop.browser", target: "file", order: 50,
-        resolve: async ({ sessionId, path }, signal) => {
-          if (!/\.(?:html?|xhtml)$/iu.test(path)) return [];
-          // Resolve relative paths in the captured session, never the current
-          // pane or a DOM label that can change while metadata is loading.
-          const result = await ctx.remote.workspaceFiles.stat(sessionId, path, signal);
+        resolve: async ({ sessionId, path, hostId }, signal) => {
+          // Electron can only open local files, even if a remote path happens
+          // to name an existing file on this machine.
+          if (hostId !== undefined || !/\.(?:html?|xhtml)$/iu.test(path)) return [];
+          signal.throwIfAborted();
+          const location = useLocations ? localFileLocation(ctx.sessions, sessionId, path) : path;
+          if (location === undefined) return [];
+          let result;
+          try {
+            result = await ctx.remote.workspaceFiles.stat(sessionId, location, signal);
+          } catch {
+            signal.throwIfAborted();
+            return [];
+          }
           signal.throwIfAborted();
           if (!result.ok || !/\.(?:html?|xhtml)$/iu.test(result.value.absolutePath)) return [];
           return action(result.value.absolutePath);
@@ -322,7 +348,7 @@ window.__ModuleLoader__.load({
     exports.apply = function apply(ctx) {
       // Optional for older managed runtimes; do not require a newer package
       // just to load the existing browser settings and tools.
-      ctx.inject(["contextMenus", "remote", "remote.workspaceFiles"], (child) => {
+      ctx.inject(["contextMenus", "remote", "remote.workspaceFiles", "sessions", "workspaces"], (child) => {
         child.effect(() => installBrowserContextMenus(child), "desktop-browser: official context menus");
         child.slots.inject("contextMenu.icon", () => child.slots.register({
           name: "contextMenu.icon", key: "dfy-desktop.browser"
